@@ -1,5 +1,5 @@
 // 僅快取這個帳本的靜態檔；帳目本身由 IndexedDB 單獨保存。
-const cacheName='installment-shell-v4';
+const cacheName='installment-shell-v5';
 const files=['./','./index.html','./style.css','./app.mjs','./logic.mjs','./icon.svg','./icon-192.png','./icon-512.png','./app.webmanifest'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(files)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('installment-shell-')&&x!==cacheName).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));

@@ -4,6 +4,7 @@ const date=s=>s?s.replaceAll('-','/'):'—';
 let plans=[],draft=[],editing=null,db,working=false,toastTimer,undoAction,installEvent;
 let day=today(),month=day.slice(0,7),route='home';
 const expanded=new Set();
+let planFilter="all";
 function connect(){return new Promise((resolve,reject)=>{const req=indexedDB.open('liuqiu-installment-book',1);req.onupgradeneeded=()=>req.result.createObjectStore('data');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('請先關閉其他帳本分頁。'));});}
 function retrieve(){return new Promise((res,rej)=>{let req=db.transaction('data').objectStore('data').get('plans');req.onsuccess=()=>res(req.result??[]);req.onerror=()=>rej(req.error);});}
 async function change(mutator){
@@ -45,19 +46,44 @@ function render(){
  const recent=plans.filter(p=>completionFor(p)).sort((a,b)=>completionFor(b).paid.localeCompare(completionFor(a).paid))[0];
  $('recentCompletion').hidden=!recent;$('recentCompletion').replaceChildren();
  if(recent)$('recentCompletion').append(completionCard(recent,true));
- if(!plans.length){list.append(el('div','還沒有分期紀錄。按「新增分期」建立第一筆。','empty'));return}
- const order=p=>p.items.filter(x=>!x.paidAt).map(x=>x.due).sort()[0]||'9999-99-99';
- [...plans].sort((a,b)=>order(a).localeCompare(order(b))).forEach(p=>{
-  const d=el('details',undefined,'plan');d.open=expanded.has(p.id);d.ontoggle=()=>d.open?expanded.add(p.id):expanded.delete(p.id);
-  const head=el('summary'),remaining=p.items.filter(x=>!x.paidAt);
-  head.append(el('b',p.name),el('small',remaining.length?'剩 '+remaining.length+' 期 · '+money(sum(remaining)):'已繳清'));d.append(head,el('p','原總額 '+money(p.total)+'｜共 '+p.items.length+' 期'));
-  const rows=el('ol',undefined,'timeline');p.items.forEach((r,i)=>{
-   const li=el('li',undefined,r.paidAt?'paid':''),desc=el('div');
-   desc.append(el('b','第 '+(i+1)+' 期 · '+money(r.amount)),el('small',date(r.due)+(r.paidAt?' · 已繳 '+date(r.paidAt):r.due<today()?' · 已逾期':''),!r.paidAt&&r.due<today()?'due':''));
-   li.append(desc,btn(r.paidAt?'取消已繳':'標記已付款',()=>mark(p.id,r.id,r.paidAt,r.paidAt?null:today(),true)));rows.append(li);
-  });
-  if(!remaining.length)d.append(completionCard(p));d.append(rows,btn('編輯分期',()=>open(p)));list.append(d);
+
+ const openCount=plans.filter(p=>!completionFor(p)).length;
+ const stats=[plans.length,openCount,plans.length-openCount];
+ document.querySelectorAll('[data-plan-filter]').forEach((b,i)=>{
+  b.querySelector('small').textContent=stats[i];
+  b.setAttribute('aria-pressed',String(planFilter===b.dataset.planFilter));
  });
+ if(!plans.length){list.append(el('div','還沒有分期。按「新增分期」就能開始記錄。','empty'));return;}
+ const order=p=>p.items.filter(x=>!x.paidAt).map(x=>x.due).sort()[0]||'9999-99-99';
+ const visible=plans.filter(p=>planFilter==='all'||(planFilter==='done')===Boolean(completionFor(p)));
+ if(!visible.length){list.append(el('div',planFilter==='done'?'還沒有已繳清的分期。':'目前沒有進行中的分期。','empty'));return;}
+ [...visible].sort((a,b)=>order(a).localeCompare(order(b))).forEach(p=>{
+  const remaining=p.items.filter(x=>!x.paidAt),n=[...remaining].sort((a,b)=>a.due.localeCompare(b.due))[0],done=!remaining.length;
+  const countPaid=p.items.length-remaining.length;
+  const d=el('details',undefined,'plan plan-v5');d.open=expanded.has(p.id);d.ontoggle=()=>d.open?expanded.add(p.id):expanded.delete(p.id);
+  const head=el('summary',undefined,'plan-overview'), identity=el('div',undefined,'plan-identity'), name=el('div',undefined,'plan-name'), icon=el('span',undefined,'plan-icon');
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),use=document.createElementNS('http://www.w3.org/2000/svg','use');use.setAttribute('href',done?'#i-check':'#i-wallet');svg.setAttribute('aria-hidden','true');svg.append(use);icon.append(svg);
+  name.append(el('h3',p.name),el('span',done?'已繳清':n.due<today()?'有逾期':'進行中','plan-status '+(done?'cleared':n.due<today()?'late':'active')));
+  const value=el('div',undefined,'plan-value');value.append(el('small',done?'已付全額':'剩餘金額'),el('strong',money(done?p.total:sum(remaining))));
+  identity.append(icon,name,value);
+  const track=el('span',undefined,'plan-track'),fill=el('span'),metadata=el('div',undefined,'plan-meta');
+  fill.style.width=(countPaid/p.items.length*100)+'%';track.append(fill);track.setAttribute('aria-hidden','true');
+  metadata.append(el('span','已繳 '+countPaid+' / '+p.items.length+' 期'),el('span',n?'下期 '+date(n.due):'已完成全部期數'));
+  const expand=el('div',undefined,'plan-expand');expand.append(el('span','查看明細','expand-open'),el('span','收合明細','expand-close'));
+  const arrow=svg.cloneNode(true);arrow.firstChild.setAttribute('href','#i-arrow');expand.append(arrow);
+  head.append(identity,track,metadata,expand);d.append(head);
+  const body=el('div',undefined,'plan-body');const info=el('div',undefined,'plan-body-head');info.append(el('strong','每期紀錄'),btn('編輯',()=>open(p)));body.append(info);
+  if(done)body.append(completionCard(p));
+  const rows=el('ol',undefined,'plan-payments');p.items.forEach((r,i)=>{
+   const li=el('li',undefined,r.paidAt?'is-paid':''),desc=el('div',undefined,'plan-payment-date');
+   desc.append(el('strong','第 '+(i+1)+' 期'),el('small',date(r.due)+(r.paidAt?' · 已繳':r.due<today()?' · 逾期':''),!r.paidAt&&r.due<today()?'late-text':''));
+   if(r.paidAt)desc.append(el('small','付款日 '+date(r.paidAt),'paid-date'));
+   const action=el('div',undefined,'plan-payment-action');action.append(el('strong',money(r.amount)),btn(r.paidAt?'取消已繳':'標記已付款',()=>mark(p.id,r.id,r.paidAt,r.paidAt?null:today(),true)));
+   li.append(desc,action);rows.append(li);
+  });
+  body.append(rows);d.append(body);list.append(d);
+ });
+
 }
 async function mark(pid,rid,old,value,canUndo){
  if(await change(ps=>{const r=ps.find(p=>p.id===pid)?.items.find(x=>x.id===rid);if(!r||r.paidAt!==old)throw Error('付款狀態已變更，請重新整理。');r.paidAt=value;return ps})){
@@ -216,3 +242,6 @@ $('confirmDelete').onclick=async()=>{
   notify('已刪除這筆分期',async()=>{if(await change(ps=>{if(ps.some(p=>p.id===id))throw Error('這筆分期已存在，不會重複恢復。');return [...ps,removed]}))notify('已恢復分期及付款紀錄');});
  }
 };
+
+// 清單篩選只改顯示，不會改動帳目。
+document.querySelectorAll("[data-plan-filter]").forEach(b=>b.onclick=()=>{planFilter=b.dataset.planFilter;render();});
