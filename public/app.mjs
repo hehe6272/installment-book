@@ -1,0 +1,113 @@
+import { build, validate, totals, today, sum } from './logic.mjs';
+const $=id=>document.getElementById(id), fmt=new Intl.NumberFormat('zh-TW'), money=n=>'NT$ '+fmt.format(n);
+const date=s=>s?s.replaceAll('-','/'):'—';
+let plans=[],draft=[],editing=null,db,working=false,toastTimer,undoAction,installEvent;
+const expanded=new Set();
+function connect(){return new Promise((resolve,reject)=>{const req=indexedDB.open('liuqiu-installment-book',1);req.onupgradeneeded=()=>req.result.createObjectStore('data');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('請先關閉其他帳本分頁。'));});}
+function retrieve(){return new Promise((res,rej)=>{let req=db.transaction('data').objectStore('data').get('plans');req.onsuccess=()=>res(req.result??[]);req.onerror=()=>rej(req.error);});}
+async function change(mutator){
+ if(working||!db)return false;
+ working=true;$('add').disabled=true;
+ try{
+  plans=await new Promise((res,rej)=>{
+   const tx=db.transaction('data','readwrite'),s=tx.objectStore('data'),q=s.get('plans');let next,err;
+   q.onsuccess=()=>{try{next=validate(mutator(validate(q.result??[])));s.put(next,'plans')}catch(e){err=e;tx.abort()}};
+   tx.oncomplete=()=>res(next);tx.onabort=()=>rej(err||tx.error||Error('儲存未成功'));tx.onerror=()=>{};
+  });
+  render();return true;
+ }catch(e){notify(e.message||'儲存失敗，資料未變更。');return false}
+ finally{working=false;$('add').disabled=false}
+}
+function el(tag,text,cls){let e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+function btn(text,fn){let e=el('button',text,'plain');e.type='button';e.onclick=fn;return e}
+function notify(msg,undo){clearTimeout(toastTimer);$('notice').textContent=msg;$('toast').hidden=false;$('undo').hidden=!undo;undoAction=undo;toastTimer=setTimeout(()=>{$('toast').hidden=true;undoAction=null},undo?8500:4200);}
+$('undo').onclick=()=>{const a=undoAction;undoAction=null;$('toast').hidden=true;if(a)a()};
+function render(){
+ const t=totals(plans);
+ $('balance').textContent=money(t.remaining);
+ $('fill').style.width=(t.all?100*(t.all-t.remaining)/t.all:0)+'%';
+ $('progress').textContent='已繳 '+t.paid+'／'+t.count+' 期';
+ $('remaining').textContent='剩 '+t.open.length+' 期';
+ const n=t.open[0],f=t.open.at(-1);
+ $('next').textContent=date(n?.due);$('nextLabel').textContent=n?(n.due<today()?'已逾期 · ':'')+n.name+' · '+money(n.amount):'沒有待繳項目';
+ $('finishLabel').textContent=(!f&&t.lastPaid)?'最後繳款':'預計繳完';
+ $('finish').textContent=date(f?.due||t.lastPaid);$('finishHint').textContent=f?(f.due<today()?'最後一期已過期':'依最後一期排定日期'):(t.lastPaid?'全部已繳清':'尚無分期');
+ $('count').textContent=plans.length?'共 '+plans.length+' 筆，按最近到期排列':'新增一筆，就能開始記錄';
+ const list=$('list');list.replaceChildren();
+ if(!plans.length){list.append(el('div','還沒有分期紀錄。按「新增分期」建立第一筆。','empty'));return}
+ const order=p=>p.items.filter(x=>!x.paidAt).map(x=>x.due).sort()[0]||'9999-99-99';
+ [...plans].sort((a,b)=>order(a).localeCompare(order(b))).forEach(p=>{
+  const d=el('details',undefined,'plan');d.open=expanded.has(p.id);d.ontoggle=()=>d.open?expanded.add(p.id):expanded.delete(p.id);
+  const head=el('summary'),remaining=p.items.filter(x=>!x.paidAt);
+  head.append(el('b',p.name),el('small',remaining.length?'剩 '+remaining.length+' 期 · '+money(sum(remaining)):'已繳清'));d.append(head,el('p','原總額 '+money(p.total)+'｜共 '+p.items.length+' 期'));
+  const rows=el('ol',undefined,'timeline');p.items.forEach((r,i)=>{
+   const li=el('li',undefined,r.paidAt?'paid':''),desc=el('div');
+   desc.append(el('b','第 '+(i+1)+' 期 · '+money(r.amount)),el('small',date(r.due)+(r.paidAt?' · 已繳 '+date(r.paidAt):r.due<today()?' · 已逾期':''),!r.paidAt&&r.due<today()?'due':''));
+   li.append(desc,btn(r.paidAt?'取消已繳':'標記已付款',()=>mark(p.id,r.id,r.paidAt,r.paidAt?null:today(),true)));rows.append(li);
+  });
+  d.append(rows,btn('編輯分期',()=>open(p)));list.append(d);
+ });
+}
+async function mark(pid,rid,old,value,canUndo){
+ if(await change(ps=>{const r=ps.find(p=>p.id===pid)?.items.find(x=>x.id===rid);if(!r||r.paidAt!==old)throw Error('付款狀態已變更，請重新整理。');r.paidAt=value;return ps})){
+  notify(value?'已記錄這一期付款':'已恢復這一期為未付款',canUndo?()=>mark(pid,rid,value,old,false):null);
+ }
+}
+function open(p){
+ editing=p?.id??null;draft=structuredClone(p?.items??[]);
+ $('editTitle').textContent=p?'編輯分期':'新增分期';
+ $('name').value=p?.name??'';$('total').value=p?.total??'';$('terms').value=p?.items.length??3;
+ $('start').value=p?.items[0]?.due??today();$('paid').value=0;
+ $('paidField').hidden=!!p;$('terms').readOnly=!!p;$('start').readOnly=!!p;$('generate').hidden=!!p;
+ $('formError').textContent='';showRows();$('editor').showModal();
+}
+function difference(){
+ const delta=Number($('total').value)-sum(draft);
+ $('diff').classList.toggle('diff-error',!!draft.length&&delta!==0);
+ $('diff').textContent=!draft.length?'先輸入總額與期數，就能預覽每期明細。':delta===0?'明細合計 '+money(sum(draft))+'，與總額一致。': '明細合計 '+money(sum(draft))+'，'+(delta>0?'還差 ':'超出 ')+money(Math.abs(delta))+'。';
+}
+function showRows(){
+ const s=$('schedule');s.replaceChildren();draft.forEach((r,i)=>{
+  const row=el('div'),a=el('label','到期日'),b=el('label','金額（元）');
+  const d=el('input'),m=el('input');d.type='date';d.value=r.due;d.required=true;
+  m.type='number';m.min=1;m.max=999999999;m.inputMode='numeric';m.value=r.amount;m.required=true;
+  d.oninput=()=>{r.due=d.value};m.oninput=()=>{r.amount=Number(m.value);difference()};
+  d.readOnly=m.readOnly=Boolean(editing&&r.paidAt);
+  a.append(d);b.append(m);row.append(el('span',String(i+1).padStart(2,'0')),a,b);s.append(row);
+ });difference();
+}
+function generate(){
+ try{draft=build(Number($('total').value),Number($('terms').value),$('start').value,Number($('paid').value));$('formError').textContent='';showRows();return true}
+ catch(e){$('formError').textContent=e.message;return false}
+}
+$('generate').onclick=generate;$('total').oninput=difference;
+for(const k of ['terms','start','paid'])$(k).onchange=()=>{if(!editing&&draft.length){draft=[];showRows()}};
+$('planForm').onsubmit=async e=>{
+ e.preventDefault();if(working)return;
+ if(!draft.length&&!generate())return;
+ const id=editing??crypto.randomUUID(),entry={id,name:$('name').value,total:Number($('total').value),items:structuredClone(draft)};
+ try{validate([entry])}catch(err){$('formError').textContent=err.message;return}
+ if(await change(ps=>{
+  let old=ps.find(x=>x.id===id);
+  if(editing&&(!old||old.items.some((r,i)=>r.id!==entry.items[i]?.id||r.paidAt!==entry.items[i]?.paidAt)))throw Error('付款紀錄已更新，請重新開啟編輯。');
+  return editing?ps.map(p=>p.id===id?entry:p):[...ps,entry];
+ })){ $('editor').close();expanded.add(id);render();notify('分期已儲存');}
+};
+$('add').onclick=()=>open();$('openSettings').onclick=()=>$('settings').showModal();
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+$('export').onclick=async()=>{try{if(!db)throw Error('本機帳本尚未開啟。');let blob=new Blob([JSON.stringify({format:'liuqiu-installments',version:1,plans:validate(await retrieve())},null,2)],{type:'application/json'});let u=URL.createObjectURL(blob),a=el('a');a.href=u;a.download='分期帳本-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);$('importStatus').textContent='已產生備份檔。'}catch(e){$('importStatus').textContent=e.message}};
+$('import').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{
+ if(f.size>10_000_000)throw Error('備份檔超過 10 MB。');
+ const v=JSON.parse(await f.text());if(v?.format!=='liuqiu-installments'||v.version!==1)throw Error('這不是支援的分期帳本備份。');
+ const p=validate(v.plans);let added=0;
+ if(await change(ps=>{const ids=new Set(ps.map(x=>x.id)),fresh=p.filter(x=>!ids.has(x.id));added=fresh.length;return [...ps,...fresh]}))$('importStatus').textContent='已新增 '+added+' 筆，跳過 '+(p.length-added)+' 筆重複資料，不覆蓋原本帳本。';
+ }catch(err){$('importStatus').textContent=err instanceof SyntaxError?'讀不到備份 JSON。':err.message;}
+};
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;$('install').hidden=false;});
+$('install').onclick=async()=>{if(installEvent)await installEvent.prompt();installEvent=null;$('install').hidden=true};
+window.addEventListener('focus',async()=>{if(db&&!working&&!$('editor').open){try{plans=validate(await retrieve());render()}catch{}}});
+(async()=>{try{db=await connect();plans=validate(await retrieve());render();$('add').disabled=false;}catch{$('progress').textContent='無法讀取本機帳本';$('list').append(el('div','請確認瀏覽器允許網站儲存資料，再重新整理。','empty'))}})();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});

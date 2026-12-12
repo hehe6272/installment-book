@@ -1,0 +1,4 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {build,validate,totals,today} from './public/logic.mjs';
+test('三期總額與月底規則',()=>{const x=build(10000,3,'2028-01-31');assert.deepEqual(x.map(r=>r.amount),[3333,3333,3334]);assert.deepEqual(x.map(r=>r.due),['2028-01-31','2028-02-29','2028-03-31']);});
+test('前期已繳、回復以及跨方案總覽',()=>{const a={id:'a',name:'相機',total:10000,items:build(10000,3,'2028-01-31',1)};const b={id:'b',name:'筆電',total:20,items:build(20,1,'2028-02-05')};assert.equal(a.items[0].paidAt,today());const t=totals(validate([a,b]));assert.equal(t.remaining,6687);assert.equal(t.open[0].name,'筆電');a.items[1].paidAt=today();assert.equal(totals([a,b]).remaining,3354);a.items[1].paidAt=null;assert.equal(totals([a,b]).remaining,6687);});
+test('拒絕無效備份與日期',()=>{assert.throws(()=>build(2,3,'2028-01-31'));assert.throws(()=>build(30,3,'2028-02-31'));assert.throws(()=>validate([{id:'a',name:'相機',total:40,items:build(30,3,'2028-01-31')}]))});
