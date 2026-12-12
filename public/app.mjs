@@ -98,7 +98,7 @@ function open(p){
  $('name').value=p?.name??'';$('total').value=p?.total??'';$('terms').value=p?.items.length??3;
  $('start').value=p?.items[0]?.due??today();$('paid').value=0;
  $('paidField').hidden=!!p;$('terms').readOnly=!!p;$('start').readOnly=!!p;$('generate').hidden=!!p;
- $('formError').textContent='';showRows();$('editor').showModal();
+ $('formError').textContent='';showRows();$('editor').showModal();sizeEditorForKeyboard();
 }
 function difference(){
  const delta=Number($('total').value)-sum(draft);
@@ -318,3 +318,18 @@ $('disableBackground').onclick=async()=>{const device=pushRead();if(!device)retu
 window.addEventListener('online',()=>pushSync(true));
 window.addEventListener('focus',()=>pushSync());
 pushUi();if(route==='settings')void pushConfig();
+
+// iPhone 鍵盤開啟後，使用實際可見高度限制編輯底板，避免主要按鈕被遮住。
+const editorViewport=window.visualViewport;
+function sizeEditorForKeyboard(){
+ if(!editorViewport||!$('editor').open||!matchMedia('(max-width:620px)').matches)return;
+ const d=$('editor'),visible=Math.floor(editorViewport.height);
+ const hidden=Math.max(0,Math.round(document.documentElement.clientHeight-visible-editorViewport.offsetTop));
+ d.style.setProperty('--sheet-height',visible+'px');
+ d.style.setProperty('--sheet-keyboard',hidden>100?hidden+'px':'0px');
+}
+if(editorViewport){
+ editorViewport.addEventListener('resize',sizeEditorForKeyboard,{passive:true});
+ editorViewport.addEventListener('scroll',sizeEditorForKeyboard,{passive:true});
+ $('editor').addEventListener('close',()=>{for(const k of ['--sheet-height','--sheet-keyboard'])$('editor').style.removeProperty(k);});
+}
