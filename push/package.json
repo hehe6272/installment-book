@@ -1,0 +1,12 @@
+{
+  "name": "installment-book-reminders",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "web-push": "3.6.7"
+  }
+}

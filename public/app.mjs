@@ -16,7 +16,7 @@ async function change(mutator){
    q.onsuccess=()=>{try{next=validate(mutator(validate(q.result??[])));s.put(next,'plans')}catch(e){err=e;tx.abort()}};
    tx.oncomplete=()=>res(next);tx.onabort=()=>rej(err||tx.error||Error('儲存未成功'));tx.onerror=()=>{};
   });
-  render();return true;
+  render();void pushSync();return true;
  }catch(e){notify(e.message||'儲存失敗，資料未變更。');return false}
  finally{working=false;for(const k of ['add','homeAdd','quickPay'])$(k).disabled=false}
 }
@@ -148,11 +148,11 @@ $('file').onchange=async e=>{
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;$('install').hidden=false;});
 $('install').onclick=async()=>{if(installEvent)await installEvent.prompt();installEvent=null;$('install').hidden=true};
 window.addEventListener('focus',async()=>{if(db&&!working&&!$('editor').open){try{plans=validate(await retrieve());render()}catch{}}});
-(async()=>{try{db=await connect();plans=validate(await retrieve());render();$('add').disabled=$('homeAdd').disabled=false;}catch{$('progress').textContent='無法讀取本機帳本';$('list').append(el('div','請確認瀏覽器允許網站儲存資料，再重新整理。','empty'))}})();
+(async()=>{try{db=await connect();plans=validate(await retrieve());render();$('add').disabled=$('homeAdd').disabled=false;void pushSync();}catch{$('progress').textContent='無法讀取本機帳本';$('list').append(el('div','請確認瀏覽器允許網站儲存資料，再重新整理。','empty'))}})();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 
 function maybeNotify(day,late,soon){
- if(!late&&!soon||!('Notification' in window)||Notification.permission!=='granted'||!navigator.serviceWorker)return;
+ if(pushRead()||!late&&!soon||!('Notification' in window)||Notification.permission!=='granted'||!navigator.serviceWorker)return;
  try{if(localStorage.getItem('installment-notice-day')===day)return;localStorage.setItem('installment-notice-day',day);}catch{return;}
  navigator.serviceWorker.ready.then(r=>r.showNotification('分期繳款提醒',{body:'有逾期或即將到期的分期，點這裡查看。',tag:'installment-due',icon:'./icon-192.png'})).catch(()=>{});
 }
@@ -176,6 +176,7 @@ function showRoute(scroll=true){
  document.querySelectorAll('[data-page]').forEach(p=>{p.hidden=p.dataset.page!==route;});
  document.querySelectorAll('[data-tab]').forEach(a=>{if(a.dataset.tab===route)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
  if(route==='calendar')drawCalendar();
+ if(route==='settings')queueMicrotask(()=>pushConfig());
  if(scroll)window.scrollTo(0,0);
 }
 function drawCalendar(keepFocus=false){
@@ -245,3 +246,75 @@ $('confirmDelete').onclick=async()=>{
 
 // 清單篩選只改顯示，不會改動帳目。
 document.querySelectorAll("[data-plan-filter]").forEach(b=>b.onclick=()=>{planFilter=b.dataset.planFilter;render();});
+
+const pushApi='https://installment-book-reminders.minxuan1009.workers.dev';
+const pushStore='installment-background-v1';
+let pushKey='',pushChain=Promise.resolve(),pushFingerprint='',pushConfigTask;
+const pushSupported=window.isSecureContext&&'Notification' in window&&'PushManager' in window&&'serviceWorker' in navigator;
+const pushRead=()=>{try{return JSON.parse(localStorage.getItem(pushStore));}catch{return null;}};
+const base64u=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+const keyBytes=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));
+const pushMsg=s=>{$('backgroundStatus').textContent=s};
+const pushErrors={pair:'配對碼不符，或此裝置需重新配對。',rate:'測試通知每分鐘最多一次。',subscription:'目前瀏覽器的通知服務不支援。',server:'提醒服務暫時無法連線。',capacity:'已達此帳本的通知裝置上限。',delivery:'通知服務未接受這次測試，請稍後重試。'};
+async function pushRequest(path,device,body={}){
+ const r=await fetch(pushApi+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+device.token},body:JSON.stringify({id:device.id,...body}),cache:'no-store',credentials:'omit'});
+ const data=await r.json();
+ if(!r.ok||!data.ok){const e=Error(pushErrors[data.code]||'無法同步推播，請確認網路後再試。');e.code=data.code;throw e;}
+ return data;
+}
+function pushUi(){
+ const has=Boolean(pushRead());
+ $('pushEnroll').hidden=has||!pushSupported;$('pushActions').hidden=!has;
+ if(!pushSupported&&!has)pushMsg('iPhone 請先由 Safari 加入主畫面，再從圖示開啟；也可使用行事曆提醒。');
+}
+async function pushConfig(){
+ if(!pushSupported||pushKey)return;
+ if(!pushConfigTask)pushConfigTask=fetch(pushApi+'/config',{cache:'no-store',credentials:'omit'}).then(async r=>{
+  const d=await r.json();if(!r.ok||!d.ok||typeof d.key!=='string')throw Error();pushKey=d.key;
+ }).catch(()=>{pushMsg('推播服務暫時無法連線，請稍後再試。');}).finally(()=>{pushConfigTask=null});
+ return pushConfigTask;
+}
+function datesForPush(){
+ const now=today();return [...new Set(plans.flatMap(p=>p.items.filter(r=>!r.paidAt&&r.due>=now).map(r=>r.due)))].sort().slice(0,1000);
+}
+function pushSync(force=false){
+ if(!pushRead()||!pushSupported||!db)return Promise.resolve();
+ pushChain=pushChain.catch(()=>{}).then(async()=>{
+  const device=pushRead();if(!device)return;
+  if(Notification.permission!=='granted'){pushMsg('手機通知權限已關閉；可取消配對以移除提醒。');return;}
+  const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();
+  if(!sub){pushMsg('此裝置的訂閱已失效，請關閉後重新配對。');return;}
+  const dates=datesForPush(),obj=sub.toJSON();
+  const fp=JSON.stringify([obj.endpoint,dates]);if(!force&&fp===pushFingerprint)return;
+  try{
+   const data=await pushRequest('/sync',device,{subscription:obj,dates});pushFingerprint=fp;
+   pushMsg(data.count?'自動推播已開啟 · 已排 '+data.count+' 個提醒日。':'自動推播已開啟 · 目前沒有待提醒日期。');
+  }catch(e){pushMsg(e.message);}
+ });
+ return pushChain.catch(()=>{pushMsg('暫時無法同步，下次上線會重試。');});
+}
+$('enableBackground').onclick=async()=>{
+ if(!db){pushMsg('請等帳本讀取完成。');return;}
+ const pair=$('pushPair').value.trim();if(!pair){pushMsg('請輸入專用配對碼。');return;}
+ if(!pushKey){await pushConfig();pushMsg(pushKey?'設定已讀取，再按一次開啟。':'目前無法連線到推播服務。');return;}
+ const b=$('enableBackground');b.disabled=true;
+ try{
+  // 權限請求必須來自使用者點擊，尤其是 iPhone 主畫面 App。
+  const permission=await Notification.requestPermission();if(permission!=='granted')throw Error('未允許通知。可在手機設定開啟後再試。');
+  const reg=await navigator.serviceWorker.ready;
+  const sub=(await reg.pushManager.getSubscription())??await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(pushKey)});
+  const device={id:crypto.randomUUID(),token:base64u(crypto.getRandomValues(new Uint8Array(32)))};
+  const dates=datesForPush();const data=await pushRequest('/sync',device,{pair,subscription:sub.toJSON(),dates});
+  try{localStorage.setItem(pushStore,JSON.stringify(device));}catch{
+   await pushRequest('/disable',device);throw Error('瀏覽器不允許保存裝置資訊，未啟用推播。');
+  }
+  $('pushPair').value='';pushUi();pushMsg(data.count?'自動推播已開啟 · 已排 '+data.count+' 個提醒日。':'自動推播已開啟 · 目前沒有待提醒日期。');
+ }catch(e){pushMsg(e.message||'無法開啟手機推播。');}finally{b.disabled=false;}
+};
+$('testBackground').onclick=async()=>{const device=pushRead();if(!device)return;try{await pushRequest('/test',device);pushMsg('測試已送交通知服務，請看手機通知。');}catch(e){pushMsg(e.message);}};
+$('disableBackground').onclick=async()=>{const device=pushRead();if(!device)return;try{
+ await pushChain.catch(()=>{});await pushRequest('/disable',device);localStorage.removeItem(pushStore);pushFingerprint='';const reg=await navigator.serviceWorker.ready;await (await reg.pushManager.getSubscription())?.unsubscribe().catch(()=>{});pushUi();pushMsg('已關閉推播並移除此裝置的排程。');
+ }catch(e){pushMsg('尚未關閉：'+e.message);}};
+window.addEventListener('online',()=>pushSync(true));
+window.addEventListener('focus',()=>pushSync());
+pushUi();if(route==='settings')void pushConfig();

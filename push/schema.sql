@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS devices (
+ id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, subscription TEXT NOT NULL,
+ dates TEXT NOT NULL, next_at INTEGER, last_sent INTEGER NOT NULL DEFAULT 0,
+ lease INTEGER NOT NULL DEFAULT 0, test_at INTEGER NOT NULL DEFAULT 0,
+ expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS devices_due ON devices(next_at,lease);
