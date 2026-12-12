@@ -1,4 +1,4 @@
-import { build, validate, totals, today, sum, reminderCalendar, calendarFor, shiftMonth } from './logic.mjs';
+import { build, validate, totals, today, sum, reminderCalendar, calendarFor, shiftMonth, completionFor } from './logic.mjs';
 const $=id=>document.getElementById(id), fmt=new Intl.NumberFormat('zh-TW'), money=n=>'NT$ '+fmt.format(n);
 const date=s=>s?s.replaceAll('-','/'):'—';
 let plans=[],draft=[],editing=null,db,working=false,toastTimer,undoAction,installEvent;
@@ -42,6 +42,9 @@ function render(){
  $('finish').textContent=date(f?.due||t.lastPaid);$('finishHint').textContent=f?(f.due<today()?'最後一期已過期':'依最後一期排定日期'):(t.lastPaid?'全部已繳清':'尚無分期');
  $('count').textContent=plans.length?'共 '+plans.length+' 筆，按最近到期排列':'新增一筆，就能開始記錄';
  const list=$('list');list.replaceChildren();
+ const recent=plans.filter(p=>completionFor(p)).sort((a,b)=>completionFor(b).paid.localeCompare(completionFor(a).paid))[0];
+ $('recentCompletion').hidden=!recent;$('recentCompletion').replaceChildren();
+ if(recent)$('recentCompletion').append(completionCard(recent,true));
  if(!plans.length){list.append(el('div','還沒有分期紀錄。按「新增分期」建立第一筆。','empty'));return}
  const order=p=>p.items.filter(x=>!x.paidAt).map(x=>x.due).sort()[0]||'9999-99-99';
  [...plans].sort((a,b)=>order(a).localeCompare(order(b))).forEach(p=>{
@@ -53,12 +56,14 @@ function render(){
    desc.append(el('b','第 '+(i+1)+' 期 · '+money(r.amount)),el('small',date(r.due)+(r.paidAt?' · 已繳 '+date(r.paidAt):r.due<today()?' · 已逾期':''),!r.paidAt&&r.due<today()?'due':''));
    li.append(desc,btn(r.paidAt?'取消已繳':'標記已付款',()=>mark(p.id,r.id,r.paidAt,r.paidAt?null:today(),true)));rows.append(li);
   });
-  d.append(rows,btn('編輯分期',()=>open(p)));list.append(d);
+  if(!remaining.length)d.append(completionCard(p));d.append(rows,btn('編輯分期',()=>open(p)));list.append(d);
  });
 }
 async function mark(pid,rid,old,value,canUndo){
  if(await change(ps=>{const r=ps.find(p=>p.id===pid)?.items.find(x=>x.id===rid);if(!r||r.paidAt!==old)throw Error('付款狀態已變更，請重新整理。');r.paidAt=value;return ps})){
-  notify(value?'已記錄這一期付款':'已恢復這一期為未付款',canUndo?()=>mark(pid,rid,value,old,false):null);
+  const finished=value&&plans.find(p=>p.id===pid&&completionFor(p));
+  notify(finished?'這筆分期已繳清':value?'已記錄這一期付款':'已恢復這一期為未付款',canUndo?()=>mark(pid,rid,value,old,false):null);
+  if(finished&&canUndo)showCompletedCard(finished);
  }
 }
 function open(p){
@@ -99,7 +104,7 @@ $('planForm').onsubmit=async e=>{
   let old=ps.find(x=>x.id===id);
   if(editing&&(!old||old.items.some((r,i)=>r.id!==entry.items[i]?.id||r.paidAt!==entry.items[i]?.paidAt)))throw Error('付款紀錄已更新，請重新開啟編輯。');
   return editing?ps.map(p=>p.id===id?entry:p):[...ps,entry];
- })){ $('editor').close();expanded.add(id);render();notify('分期已儲存');}
+ })){ $('editor').close();expanded.add(id);render();const finished=!editing&&plans.find(p=>p.id===id&&completionFor(p));if(finished)showCompletedCard(finished);notify('分期已儲存');}
 };
 $('add').onclick=$('homeAdd').onclick=()=>open();
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
@@ -178,3 +183,36 @@ for(const [key,delta] of [['prevMonth',-1],['nextMonth',1]])$(key).onclick=()=>{
  month=shiftMonth(month,delta);day=today().startsWith(month+'-')?today():month+'-01';drawCalendar();
 };
 window.addEventListener('hashchange',()=>showRoute());showRoute(false);
+
+function completionCard(p,overview=false){
+ const v=completionFor(p),card=el('article',undefined,'completion-card');
+ const badge=el('div','✓  分期已完成','completion-badge'), title=el(overview?'h2':'h3',p.name);
+ const grid=el('div',undefined,'completion-grid');
+ for(const [k,value] of [['分期期間',date(v.start)+' 至 '+date(v.end)],['全額',money(v.total)],['期數','共 '+v.terms+' 期']]){
+  const block=el('div');block.append(el('small',k),el('strong',value));grid.append(block);
+ }
+ card.append(badge,title,grid,el('p','實際繳清日 '+date(v.paid),'completion-date'),el('p',v.message,'completion-copy'));
+ if(!overview){const b=btn('刪除這筆分期',()=>confirmRemove(p));b.classList.add('delete-plan');card.append(b);}
+ return card;
+}
+function showCompletedCard(p){
+ $('completedBody').replaceChildren(completionCard(p,true));$('completedDialog').showModal();
+}
+let deleteId=null;
+function confirmRemove(p){
+ deleteId=p.id;
+ $('deleteName').textContent='「'+p.name+'」的分期和付款紀錄會從此裝置移除。';
+ $('deleteDialog').showModal();
+}
+$('confirmDelete').onclick=async()=>{
+ const id=deleteId;let removed;
+ if(!id)return;
+ if(await change(ps=>{
+  removed=ps.find(p=>p.id===id);
+  if(!completionFor(removed))throw Error('只有已繳清的分期可以刪除。');
+  return ps.filter(p=>p.id!==id);
+ })){
+  $('deleteDialog').close();expanded.delete(id);
+  notify('已刪除這筆分期',async()=>{if(await change(ps=>{if(ps.some(p=>p.id===id))throw Error('這筆分期已存在，不會重複恢復。');return [...ps,removed]}))notify('已恢復分期及付款紀錄');});
+ }
+};

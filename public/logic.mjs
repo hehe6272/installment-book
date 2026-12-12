@@ -61,3 +61,21 @@ export function calendarFor(plans,month){
  });
  return {weekday,last,days,scheduled,paid,unpaid:scheduled-paid};
 }
+
+ // 用兩組可自由搭配的祝賀短句組成 200 則，每筆分期固定顯示一則。
+ const greetings=[
+ '恭喜你，這筆分期繳清了！','最後一期也打勾了，恭喜！','這筆順利結清，做得好！','總算走到最後一期了，恭喜！',
+ '今天可以畫下句點了！','從第一期到最後一期，全部完成！','又完成了一筆分期，恭喜！','這筆帳的待繳金額歸零了！',
+ '還款清單少了一筆，恭喜！','恭喜，這筆可以收進完成紀錄了！','最後一筆已記下，恭喜繳清！','把最後一期也收好了，做得好！',
+ '一筆一筆走到今天，恭喜結清！','這筆分期已全部完成，恭喜你！','終於可以幫這筆分期打個勾了！','期數歸零，恭喜完成這筆分期！',
+ '這次的還款計畫走完了！','每一期都記下來了，恭喜！','恭喜，這筆已經沒有待繳金額了！','這一筆到這裡就圓滿完成了！'];
+ const endings=[
+ '把這個小里程碑存起來吧。','下一次打開帳本，少一筆要掛心的事。','先為自己鼓個掌。','今天的待辦可以劃掉一項了。','每一期都算數，最後這一下特別過癮。',
+ '這張卡就留給努力把帳繳完的你。','這一步不大，但值得記一下。','接下來的預算，多了一點彈性。','看著進度到 100%，很有成就感。','把這份安心留到明天。'];
+ export const completionMessages=greetings.flatMap(a=>endings.map(b=>a+b));
+ export function completionFor(p){
+  if(!p?.items?.length||p.items.some(r=>!r.paidAt))return null;
+  const due=p.items.map(r=>r.due).sort(),paid=p.items.map(r=>r.paidAt).sort();
+  let h=2166136261;for(const c of p.id)h=Math.imul(h^c.codePointAt(0),16777619);
+  return {start:due[0],end:due.at(-1),paid:paid.at(-1),total:p.total,terms:p.items.length,message:completionMessages[(h>>>0)%completionMessages.length]};
+ }

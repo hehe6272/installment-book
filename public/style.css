@@ -13,3 +13,27 @@
 .settings-card{padding:18px}.settings-card h3{margin-top:23px;margin-bottom:0}.settings-card p{font-size:.88rem;color:var(--muted)}.toast{bottom:calc(78px + env(safe-area-inset-bottom))}
 @media(max-width:620px){ #editor{margin:auto 0 0;width:100%;max-width:none;max-height:86vh;max-height:86dvh;border-radius:25px 25px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom));} #editor form::before{content:"";display:block;width:38px;height:4px;border-radius:99px;margin:-6px auto 11px;background:var(--line)}.hero{margin-top:15px}.calendar-card,.calendar-detail{padding:12px}.app-main{min-height:70dvh}}
 @media(prefers-reduced-motion:no-preference){[data-page]:not([hidden]){animation:appear .18s ease both}}
+
+/* 完成卡保留琉急式主色，已繳清才出現，不改動未繳帳目。 */
+.completion-card{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(145deg,#effaff,#fff 67%,#edf7f4);border:1px solid #d4e5eb;border-radius:17px;padding:14px;margin:13px 0;color:var(--ink)}
+.completion-card::before{content:"";position:absolute;z-index:-1;right:-40px;top:-55px;width:130px;height:130px;border-radius:50%;background:#cbe9ef70;box-shadow:0 0 0 12px #e5f4f770}
+.completion-badge{display:inline-block;background:#d9f0e6;border-radius:999px;padding:4px 9px;color:#1b654d;font-size:.75rem;font-weight:750}
+.completion-card h2,.completion-card h3{margin:8px 0 9px;font-size:1.1rem;overflow-wrap:anywhere}
+.completion-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}.completion-grid div{background:#ffffffaa;border-radius:10px;padding:7px 9px;min-width:0}.completion-grid div:first-child{grid-column:1/-1}.completion-grid small,.completion-grid strong{display:block}.completion-grid small,.completion-date{font-size:.74rem;color:var(--muted)}.completion-grid strong{font-size:.9rem;overflow-wrap:anywhere}.completion-card .completion-date{margin:8px 0 2px}.completion-card .completion-copy{color:#135678;font-weight:670;font-size:.86rem;margin:7px 0 0}.completion-card .delete-plan{margin-top:11px;color:#a13c23;border-color:#efcdc1}.delete-plan:hover,.danger:hover{background:#fff2eb}.danger{color:#a13c23;background:#fff9f6;border:1px solid #dcaa9d}
+#completedDialog,#deleteDialog{width:min(100% - 28px,440px)}#completedDialog .completion-card{margin:0}#deleteDialog h2{margin:0;font-size:1.15rem}#deleteDialog p{color:var(--muted)}
+
+/* 手機把預計繳完做成獨立的日期摘要，不卡在下一筆繳款旁的空白欄。 */
+@media(max-width:620px){
+ .quick{grid-template-columns:minmax(0,1fr);gap:9px}
+ .quick>div:first-child{grid-template-columns:20px minmax(0,1fr) auto;align-items:start;gap:1px 8px;padding:12px}
+ .quick>div:first-child>svg{grid-column:1;grid-row:1;align-self:center}
+ .quick>div:first-child>span{grid-column:2;grid-row:1}
+ .quick>div:first-child>strong{grid-column:2;grid-row:2}
+ .quick>div:first-child>small{grid-column:2;grid-row:3}
+ .quick>div:first-child .quick-pay{grid-column:3;grid-row:1/4;align-self:center;min-height:36px;margin:0;padding:5px 9px}
+ .quick>.finish-card{grid-template-columns:30px minmax(0,1fr) auto;gap:1px 8px;padding:11px 12px;align-items:center;background:linear-gradient(120deg,#e9f6fb,#f6fcfe);border-color:#c8e3ee}
+ .finish-card>svg{grid-row:1/3;grid-column:1;background:#d8edf5;width:29px;height:29px;padding:6px;border-radius:9px}
+ .finish-card>span{font-weight:700;color:#0b5777;grid-column:2;grid-row:1}
+ .finish-card>small{grid-column:2;grid-row:2;font-size:.72rem}
+ .finish-card>strong{grid-column:3;grid-row:1/3;color:#004f75;font-size:clamp(.91rem,4vw,1.13rem);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+}
