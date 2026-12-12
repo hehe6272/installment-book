@@ -1,4 +1,4 @@
-import { build, validate, totals, today, sum } from './logic.mjs';
+import { build, validate, totals, today, sum, reminderCalendar } from './logic.mjs';
 const $=id=>document.getElementById(id), fmt=new Intl.NumberFormat('zh-TW'), money=n=>'NT$ '+fmt.format(n);
 const date=s=>s?s.replaceAll('-','/'):'—';
 let plans=[],draft=[],editing=null,db,working=false,toastTimer,undoAction,installEvent;
@@ -29,6 +29,11 @@ function render(){
  $('progress').textContent='已繳 '+t.paid+'／'+t.count+' 期';
  $('remaining').textContent='剩 '+t.open.length+' 期';
  const n=t.open[0],f=t.open.at(-1);
+ const now=today(), edge=new Date(now);edge.setUTCDate(edge.getUTCDate()+7);
+ const late=t.open.filter(x=>x.due<now).length, soon=t.open.filter(x=>x.due>=now&&x.due<=edge.toISOString().slice(0,10)).length;
+ $('dueAlert').hidden=!late&&!soon;
+ $('dueText').textContent=[late?'已有 '+late+' 期逾期':'',soon?'未來 7 天有 '+soon+' 期待繳':''].filter(Boolean).join('，');
+ maybeNotify(now,late,soon);
  $('next').textContent=date(n?.due);$('nextLabel').textContent=n?(n.due<today()?'已逾期 · ':'')+n.name+' · '+money(n.amount):'沒有待繳項目';
  $('finishLabel').textContent=(!f&&t.lastPaid)?'最後繳款':'預計繳完';
  $('finish').textContent=date(f?.due||t.lastPaid);$('finishHint').textContent=f?(f.due<today()?'最後一期已過期':'依最後一期排定日期'):(t.lastPaid?'全部已繳清':'尚無分期');
@@ -111,3 +116,22 @@ $('install').onclick=async()=>{if(installEvent)await installEvent.prompt();insta
 window.addEventListener('focus',async()=>{if(db&&!working&&!$('editor').open){try{plans=validate(await retrieve());render()}catch{}}});
 (async()=>{try{db=await connect();plans=validate(await retrieve());render();$('add').disabled=false;}catch{$('progress').textContent='無法讀取本機帳本';$('list').append(el('div','請確認瀏覽器允許網站儲存資料，再重新整理。','empty'))}})();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+
+function maybeNotify(day,late,soon){
+ if(!late&&!soon||!('Notification' in window)||Notification.permission!=='granted'||!navigator.serviceWorker)return;
+ try{if(localStorage.getItem('installment-notice-day')===day)return;localStorage.setItem('installment-notice-day',day);}catch{return;}
+ navigator.serviceWorker.ready.then(r=>r.showNotification('分期繳款提醒',{body:'有逾期或即將到期的分期，點這裡查看。',tag:'installment-due',icon:'./icon-192.png'})).catch(()=>{});
+}
+$('notification').hidden=!('Notification' in window)||!navigator.serviceWorker;
+$('notification').onclick=async()=>{
+ try{let p=await Notification.requestPermission();$('reminderStatus').textContent=p==='granted'?'已開啟：帳本開啟時，若有近期應繳會發通知。關閉帳本後請使用行事曆提醒。':'未開啟網頁通知，可改用行事曆提醒。';render();}
+ catch{$('reminderStatus').textContent='此瀏覽器不支援網頁通知，可改用行事曆提醒。';}
+};
+$('calendar').onclick=async()=>{
+ try{
+ if(!db)throw Error('本機帳本尚未開啟。');
+ const data=reminderCalendar(validate(await retrieve()));if(!data)throw Error('沒有今天以後的待繳期數可以匯出。');
+ const u=URL.createObjectURL(new Blob([data],{type:'text/calendar;charset=utf-8'})),a=el('a');a.href=u;a.download='分期繳款提醒.ics';a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);
+ $('reminderStatus').textContent='已產生行事曆檔案。請打開檔案並加入行事曆，確認提醒有啟用。';
+ }catch(e){$('reminderStatus').textContent=e.message;}
+};

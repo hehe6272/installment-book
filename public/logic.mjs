@@ -33,3 +33,13 @@ export function totals(plans){
  const open=all.filter(r=>!r.paidAt).sort((a,b)=>a.due.localeCompare(b.due));
  return {open,remaining:sum(open),count:all.length,paid:all.length-open.length,all:sum(all),lastPaid:all.map(r=>r.paidAt||'').sort().at(-1)};
 }
+export function reminderCalendar(plans,from=today()){
+ const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z');
+ const list=plans.flatMap(p=>p.items.filter(x=>!x.paidAt&&x.due>=from).map(x=>[
+  'BEGIN:VEVENT','UID:'+p.id+'-'+x.id+'@installment-book.local','DTSTAMP:'+stamp,
+  'DTSTART:'+x.due.replaceAll('-','')+'T010000Z','DURATION:PT15M','SUMMARY:分期繳款提醒',
+  'DESCRIPTION:請開啟分期帳本查看這一期。','BEGIN:VALARM','TRIGGER:-P1D',
+  'ACTION:DISPLAY','DESCRIPTION:明天有一期分期要繳。','END:VALARM','END:VEVENT',
+ ]));
+ return list.length?['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Installment Book//TW','CALSCALE:GREGORIAN',...list.flat(),'END:VCALENDAR',''].join('\r\n'):'';
+}
