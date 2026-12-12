@@ -1,13 +1,14 @@
-import { build, validate, totals, today, sum, reminderCalendar } from './logic.mjs';
+import { build, validate, totals, today, sum, reminderCalendar, calendarFor, shiftMonth } from './logic.mjs';
 const $=id=>document.getElementById(id), fmt=new Intl.NumberFormat('zh-TW'), money=n=>'NT$ '+fmt.format(n);
 const date=s=>s?s.replaceAll('-','/'):'—';
 let plans=[],draft=[],editing=null,db,working=false,toastTimer,undoAction,installEvent;
+let day=today(),month=day.slice(0,7),route='home';
 const expanded=new Set();
 function connect(){return new Promise((resolve,reject)=>{const req=indexedDB.open('liuqiu-installment-book',1);req.onupgradeneeded=()=>req.result.createObjectStore('data');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('請先關閉其他帳本分頁。'));});}
 function retrieve(){return new Promise((res,rej)=>{let req=db.transaction('data').objectStore('data').get('plans');req.onsuccess=()=>res(req.result??[]);req.onerror=()=>rej(req.error);});}
 async function change(mutator){
  if(working||!db)return false;
- working=true;$('add').disabled=true;
+ working=true;for(const k of ['add','homeAdd','quickPay'])$(k).disabled=true;
  try{
   plans=await new Promise((res,rej)=>{
    const tx=db.transaction('data','readwrite'),s=tx.objectStore('data'),q=s.get('plans');let next,err;
@@ -16,7 +17,7 @@ async function change(mutator){
   });
   render();return true;
  }catch(e){notify(e.message||'儲存失敗，資料未變更。');return false}
- finally{working=false;$('add').disabled=false}
+ finally{working=false;for(const k of ['add','homeAdd','quickPay'])$(k).disabled=false}
 }
 function el(tag,text,cls){let e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
 function btn(text,fn){let e=el('button',text,'plain');e.type='button';e.onclick=fn;return e}
@@ -29,6 +30,8 @@ function render(){
  $('progress').textContent='已繳 '+t.paid+'／'+t.count+' 期';
  $('remaining').textContent='剩 '+t.open.length+' 期';
  const n=t.open[0],f=t.open.at(-1);
+ $('quickPay').hidden=!n; $('quickPay').onclick=n?()=>mark(n.planId,n.id,null,today(),true):null;
+ if(route==='calendar')drawCalendar();
  const now=today(), edge=new Date(now);edge.setUTCDate(edge.getUTCDate()+7);
  const late=t.open.filter(x=>x.due<now).length, soon=t.open.filter(x=>x.due>=now&&x.due<=edge.toISOString().slice(0,10)).length;
  $('dueAlert').hidden=!late&&!soon;
@@ -98,7 +101,7 @@ $('planForm').onsubmit=async e=>{
   return editing?ps.map(p=>p.id===id?entry:p):[...ps,entry];
  })){ $('editor').close();expanded.add(id);render();notify('分期已儲存');}
 };
-$('add').onclick=()=>open();$('openSettings').onclick=()=>$('settings').showModal();
+$('add').onclick=$('homeAdd').onclick=()=>open();
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 $('export').onclick=async()=>{try{if(!db)throw Error('本機帳本尚未開啟。');let blob=new Blob([JSON.stringify({format:'liuqiu-installments',version:1,plans:validate(await retrieve())},null,2)],{type:'application/json'});let u=URL.createObjectURL(blob),a=el('a');a.href=u;a.download='分期帳本-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);$('importStatus').textContent='已產生備份檔。'}catch(e){$('importStatus').textContent=e.message}};
 $('import').onclick=()=>$('file').click();
@@ -114,7 +117,7 @@ $('file').onchange=async e=>{
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;$('install').hidden=false;});
 $('install').onclick=async()=>{if(installEvent)await installEvent.prompt();installEvent=null;$('install').hidden=true};
 window.addEventListener('focus',async()=>{if(db&&!working&&!$('editor').open){try{plans=validate(await retrieve());render()}catch{}}});
-(async()=>{try{db=await connect();plans=validate(await retrieve());render();$('add').disabled=false;}catch{$('progress').textContent='無法讀取本機帳本';$('list').append(el('div','請確認瀏覽器允許網站儲存資料，再重新整理。','empty'))}})();
+(async()=>{try{db=await connect();plans=validate(await retrieve());render();$('add').disabled=$('homeAdd').disabled=false;}catch{$('progress').textContent='無法讀取本機帳本';$('list').append(el('div','請確認瀏覽器允許網站儲存資料，再重新整理。','empty'))}})();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 
 function maybeNotify(day,late,soon){
@@ -135,3 +138,43 @@ $('calendar').onclick=async()=>{
  $('reminderStatus').textContent='已產生行事曆檔案。請打開檔案並加入行事曆，確認提醒有啟用。';
  }catch(e){$('reminderStatus').textContent=e.message;}
 };
+// 導覽用網址錨點，保留上一頁手勢與離線能力。
+function showRoute(scroll=true){
+ const hash=location.hash.slice(1);
+ route=['home','plans','calendar','settings'].includes(hash)?hash:'home';
+ document.querySelectorAll('[data-page]').forEach(p=>{p.hidden=p.dataset.page!==route;});
+ document.querySelectorAll('[data-tab]').forEach(a=>{if(a.dataset.tab===route)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
+ if(route==='calendar')drawCalendar();
+ if(scroll)window.scrollTo(0,0);
+}
+function drawCalendar(keepFocus=false){
+ const {weekday,last,days,scheduled,paid,unpaid}=calendarFor(plans,month);
+ const [y,m]=month.split('-');$('monthTitle').textContent=y+' 年 '+Number(m)+' 月';
+ $('prevMonth').disabled=month<='1900-01';$('nextMonth').disabled=month>='9999-12';
+ const metrics=$('monthTotals');metrics.replaceChildren();
+ for(const [label,n] of [['當月應繳',scheduled],['已繳',paid],['還差',unpaid]]){const box=el('div');box.append(el('small',label),el('strong',money(n)));metrics.append(box);}
+ const grid=$('calendarDays');grid.replaceChildren();
+ for(let i=0;i<weekday;i++){const pad=el('span');pad.setAttribute('aria-hidden','true');grid.append(pad);}
+ for(let i=1;i<=last;i++){
+  const key=month+'-'+String(i).padStart(2,'0'),entries=days.get(key)??[];
+  const button=btn(String(i),()=>{day=key;drawCalendar(true);});button.className='calendar-day';
+  button.dataset.date=key;button.setAttribute('aria-label',date(key)+(entries.length?'，'+entries.length+' 筆繳款':''));
+  button.setAttribute('aria-pressed',String(key===day));if(key===today())button.classList.add('is-today');
+  if(entries.length){const dot=el('span',undefined,entries.some(x=>!x.paidAt)?'dot open':'dot paid');dot.setAttribute('aria-hidden','true');button.append(dot);}
+  grid.append(button);
+ }
+ const rows=$('dayRows');rows.replaceChildren();
+ $('dayTitle').textContent=date(day)+'｜繳款明細';
+ const entries=days.get(day)??[];
+ if(!entries.length)rows.append(el('p','這天沒有排定繳款。','empty'));
+ for(const r of entries){
+  const line=el('div',undefined,'calendar-payment'),text=el('div');
+  text.append(el('strong',r.name+' · 第 '+r.term+' 期'),el('small',money(r.amount)+'｜'+(r.paidAt?'已繳 '+date(r.paidAt):r.due<today()?'已逾期':'待繳')));
+  const b=btn(r.paidAt?'取消已繳':'標記已付款',()=>mark(r.planId,r.id,r.paidAt,r.paidAt?null:today(),true));line.append(text,b);rows.append(line);
+ }
+ if(keepFocus)grid.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+}
+for(const [key,delta] of [['prevMonth',-1],['nextMonth',1]])$(key).onclick=()=>{
+ month=shiftMonth(month,delta);day=today().startsWith(month+'-')?today():month+'-01';drawCalendar();
+};
+window.addEventListener('hashchange',()=>showRoute());showRoute(false);

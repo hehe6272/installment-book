@@ -29,7 +29,7 @@ export function validate(data){
  });
 }
 export function totals(plans){
- const all=plans.flatMap(p=>p.items.map(r=>({...r,name:p.name})));
+ const all=plans.flatMap(p=>p.items.map(r=>({...r,name:p.name,planId:p.id})));
  const open=all.filter(r=>!r.paidAt).sort((a,b)=>a.due.localeCompare(b.due));
  return {open,remaining:sum(open),count:all.length,paid:all.length-open.length,all:sum(all),lastPaid:all.map(r=>r.paidAt||'').sort().at(-1)};
 }
@@ -42,4 +42,22 @@ export function reminderCalendar(plans,from=today()){
   'ACTION:DISPLAY','DESCRIPTION:明天有一期分期要繳。','END:VALARM','END:VEVENT',
  ]));
  return list.length?['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Installment Book//TW','CALSCALE:GREGORIAN',...list.flat(),'END:VCALENDAR',''].join('\r\n'):'';
+}
+// 月曆統計依原訂到期日歸月；提早付款仍抵該期所屬月份。
+export function shiftMonth(month,delta){
+ const [y,m]=month.split('-').map(Number), next=y*12+m-1+delta;
+ return Math.floor(next/12)+'-'+String(next%12+1).padStart(2,'0');
+}
+export function calendarFor(plans,month){
+ const [y,m]=month.split('-').map(Number);
+ const weekday=new Date(Date.UTC(y,m-1,1)).getUTCDay();
+ const last=new Date(Date.UTC(y,m,0)).getUTCDate();
+ const days=new Map();let scheduled=0,paid=0;
+ for(const p of plans)p.items.forEach((r,i)=>{
+  if(!r.due.startsWith(month+'-'))return;
+  if(!days.has(r.due))days.set(r.due,[]);
+  days.get(r.due).push({...r,name:p.name,planId:p.id,term:i+1});
+  scheduled+=r.amount;if(r.paidAt)paid+=r.amount;
+ });
+ return {weekday,last,days,scheduled,paid,unpaid:scheduled-paid};
 }
