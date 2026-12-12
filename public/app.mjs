@@ -25,7 +25,7 @@ function btn(text,fn){let e=el('button',text,'plain');e.type='button';e.onclick=
 function notify(msg,undo){clearTimeout(toastTimer);$('notice').textContent=msg;$('toast').hidden=false;$('undo').hidden=!undo;undoAction=undo;toastTimer=setTimeout(()=>{$('toast').hidden=true;undoAction=null},undo?8500:4200);}
 $('undo').onclick=()=>{const a=undoAction;undoAction=null;$('toast').hidden=true;if(a)a()};
 function render(){
- const t=totals(plans);
+ const t=totals(plans);showDesktopQueue(t.open);
  $('balance').textContent=money(t.remaining);
  $('fill').style.width=(t.all?100*(t.all-t.remaining)/t.all:0)+'%';
  $('progress').textContent='已繳 '+t.paid+'／'+t.count+' 期';
@@ -173,6 +173,7 @@ $('calendar').onclick=async()=>{
 function showRoute(scroll=true){
  const hash=location.hash.slice(1);
  route=['home','plans','calendar','settings'].includes(hash)?hash:'home';
+ $('deskTitle').textContent={home:'總覽',plans:'分期',calendar:'月曆',settings:'設定'}[route];
  document.querySelectorAll('[data-page]').forEach(p=>{p.hidden=p.dataset.page!==route;});
  document.querySelectorAll('[data-tab]').forEach(a=>{if(a.dataset.tab===route)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
  if(route==='calendar')drawCalendar();
@@ -333,3 +334,17 @@ if(editorViewport){
  editorViewport.addEventListener('scroll',sizeEditorForKeyboard,{passive:true});
  $('editor').addEventListener('close',()=>{for(const k of ['--sheet-height','--sheet-keyboard'])$('editor').style.removeProperty(k);});
 }
+
+function showDesktopQueue(open){
+ if(!matchMedia('(min-width:1024px)').matches){$('queueRows').replaceChildren();return;}
+ const list=$('queueRows'),items=open.slice(0,6);
+ list.replaceChildren();
+ $('queueInfo').textContent=open.length?'按日期排列，顯示最接近的 '+items.length+' 筆。':'目前沒有待繳項目。';
+ $('queueTable').hidden=!items.length;
+ for(const row of items){
+  const tr=el('tr'),dateCell=el('td',date(row.due)), late=row.due<today();
+  tr.append(el('td',row.name),dateCell,el('td',money(row.amount)),el('td',late?'已逾期':'待繳',late?'queue-late':''));
+  list.append(tr);
+ }
+}
+matchMedia('(min-width:1024px)').addEventListener('change',()=>showDesktopQueue(totals(plans).open));
